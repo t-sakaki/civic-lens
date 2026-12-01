@@ -2438,6 +2438,10 @@
                                 <span id="selectedAuthorityIcon">🏛️</span>
                                 <span id="selectedAuthorityLabel">読み込み中...</span>
                             </button>
+                            <button type="button" id="ichinomiyaDemoBtn" onclick="loadIchinomiyaDemoPreset()" class="composer-tool-tag bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100" title="発表用デモ：愛知県一宮市の公用車私的利用・文書不存在事案を即座に呼び出します">
+                                <span>🎯</span>
+                                <span>デモ: 一宮市公用車</span>
+                            </button>
                             <div id="authorityPopover" class="hidden authority-popover">
                                 <p class="text-xs text-gray-500 mb-2">タップして対象機関を選択</p>
                                 <div id="authorityChipFlow" class="flex flex-wrap gap-2 min-h-[2.5rem] mb-2"></div>
@@ -3510,8 +3514,7 @@
                 `;
                 return el;
             };
-            // 無限スクロールのため2周分レンダリング
-            [...examples, ...examples].forEach(w => track.appendChild(makeCard(w)));
+            examples.forEach(w => track.appendChild(makeCard(w)));
         }
 
         async function loadWinTicker() {
@@ -3519,13 +3522,21 @@
                 const res = await fetch('/api/precedent-cases?result=認容&limit=30');
                 if (!res.ok) throw new Error('failed to fetch precedent cases');
                 const data = await res.json();
-                const cases = (data.cases || []).map(c => ({
-                    authority: c.authority || c.council_name || '',
-                    doc: c.basis_laws || (c.summary ? c.summary.slice(0, 40) + '…' : ''),
-                    result: c.result || '認容',
-                    decision_date: c.decision_date || '',
-                    source_url: c.source_url || '/precedent-cases',
-                }));
+                const seen = new Set();
+                const cases = [];
+                for (const c of (data.cases || [])) {
+                    const item = {
+                        authority: c.authority || c.council_name || '',
+                        doc: c.basis_laws || (c.summary ? c.summary.slice(0, 40) + '…' : ''),
+                        result: c.result || '認容',
+                        decision_date: c.decision_date || '',
+                        source_url: c.source_url || '/precedent-cases',
+                    };
+                    const key = `${item.authority}|${item.doc}|${item.decision_date}`;
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    cases.push(item);
+                }
                 if (cases.length === 0) throw new Error('no precedent cases');
                 renderWinTicker(cases, true);
             } catch (e) {
@@ -3660,14 +3671,9 @@
             { text: '議会で審議された予算の内訳がよく分からない。詳しい資料がほしい。', category: '自治体' },
         ];
 
-        // プレースホルダーの例文と一緒に対象機関タグも切り替える。ただし一度でも
-        // ユーザーが自分で対象機関を選んだ後は、その選択を尊重して自動切り替えをやめる
+        // 初期表示で無関係な自治体（例: 渋谷区）が自動選択されないよう、例文切り替え時の自動選択は無効化する
         function syncAuthorityToPrompt(category) {
-            if (userManuallySelectedAuthority || geolocationAttempted || allAuthorities.length === 0) return;
-            const match = allAuthorities.find(a => a.category === category);
-            if (!match) return;
-            setSelectedAuthority(match.key, { auto: true });
-            flashAuthorityTag();
+            return;
         }
 
         function flashAuthorityTag() {
@@ -7822,10 +7828,17 @@ async function runMunicipalityLookup(prefecture, municipality, statusEl) {
                 document.getElementById('statOnchain').textContent = stats.onchain_count;
                 document.getElementById('statAuthority').textContent = Object.keys(stats.by_authority || {}).length;
 
-                // 統合フィード
+                // 統合フィード（重複排除）
                 const feedRes = await fetch(`/api/community-feed?limit=50&sort=${currentSort}`);
                 const feedData = await feedRes.json();
-                publicRecords = feedData.records;
+                const seenFeed = new Set();
+                publicRecords = (feedData.records || []).filter(r => {
+                    const text = (r.summary || r.summary_public || r.user_input || '').trim();
+                    const key = `${r.target_authority || ''}|${text}`;
+                    if (seenFeed.has(key)) return false;
+                    seenFeed.add(key);
+                    return true;
+                });
                 renderPublicFeed();
                 renderMinnaTicker(publicRecords);
             } catch (err) {
@@ -8854,8 +8867,105 @@ async function runMunicipalityLookup(prefecture, municipality, statusEl) {
             };
             track.innerHTML = '';
             const source = (records && records.length > 0) ? records : minnaTickerFallback;
-            // 無限スクロールのため2周分レンダリング
-            [...source, ...source].forEach(r => track.appendChild(makeCard(r)));
+            source.forEach(r => track.appendChild(makeCard(r)));
+        }
+
+        // 発表用デモプリセット：愛知県一宮市 公用車私的利用・文書不存在事案
+        function loadIchinomiyaDemoPreset() {
+            const demoText = '一宮市保育課の職員が、公用車を544回・971時間も無断で私的に使い、懲戒免職になった。給与相当額145万9500円は返還されたが、車両の使用承認や配分の記録を開示請求したら『関連文書は存在していない』と非公開にされた。市の自動車等管理規則では運行日誌の提出が義務付けられているのに、記録がないはずがない。';
+            const inputEl = document.getElementById('userInput');
+            if (inputEl) {
+                inputEl.value = demoText;
+                inputEl.dispatchEvent(new Event('input'));
+            }
+
+            // 対象機関に「一宮市長」をセット
+            const key = 'aichi_ichinomiya';
+            if (!allAuthorities.some(a => a.key === key)) {
+                allAuthorities.unshift({
+                    key,
+                    name: '一宮市',
+                    type: '市長',
+                    category: '自治体',
+                    ordinance: '一宮市情報公開条例',
+                });
+            }
+            const select = document.getElementById('targetAuthority');
+            if (select && ![...select.options].some(o => o.value === key)) {
+                const opt = document.createElement('option');
+                opt.value = key;
+                opt.textContent = '🏛️ 一宮市（市長）';
+                select.appendChild(opt);
+            }
+            setSelectedAuthority(key);
+
+            const sdgsAnger = {
+                max_score: 10,
+                disclosure_rationale: '一宮市自動車等管理規則で提出が義務付けられている運行日誌・使用承認記録が「不存在」とされており、公用車管理の透明性と説明責任（SDGs目標16）を検証するため、審査請求による不開示（不存在）決定の取り消しを求める正当な理由があります。',
+                disclaimer: '※ 本スコアはAIによる論点整理の参考値です。',
+                goals: [
+                    {
+                        goal: 16,
+                        title: '平和と公正をすべての人に',
+                        score: 10,
+                        reason: '規則で義務付けられた運行日誌等の公文書が「不存在」とされており、行政の透明性・説明責任・公正な制度運用に重大な疑義がある。',
+                    },
+                ],
+            };
+
+            const analysis = {
+                target_authority: '一宮市長',
+                target_authority_key: key,
+                category: '自治体',
+                summary: '一宮市保育課職員による公用車無断私的使用（544回・971時間）に関し、使用承認・配分記録・運行日誌の「文書不存在」を理由とした非公開決定に対する不服申立て（審査請求）事案。',
+                requested_documents: [
+                    '保育課所管公用車の使用承認簿・配分記録一式',
+                    '一宮市自動車等管理規則に基づき提出が義務付けられている運行日誌',
+                    '当該職員の懲戒免職処分に係る調査報告書及び給与返還（145万9,500円）の算定資料',
+                ],
+                basis_ordinance: '一宮市情報公開条例',
+                next_action: 'review_request',
+                sdgs_anger: sdgsAnger,
+            };
+
+            latestAnalysis = analysis;
+            if (typeof addChatBubble === 'function') {
+                addChatBubble('user', demoText);
+                addChatBubble('assistant', `<span class="chat-bubble-label">🔍 Civic Lens</span>【デモプリセット】対象機関「<strong>一宮市長</strong>」で分析しました。規則で義務付けられた運行日誌等が「不存在」とされているため、<strong>審査請求（不服申立て）</strong>の選択肢を提示します。`);
+            }
+
+            const angerEl = document.getElementById('angerDisplay');
+            if (angerEl) {
+                angerEl.innerHTML = `
+                    <div class="p-4 rounded-xl border border-red-200 bg-red-50/70 space-y-2">
+                        <div class="flex items-center justify-between flex-wrap gap-2">
+                            <span class="text-sm font-bold text-red-900">🏛️ 対象機関: 一宮市長（${escapeHtml(analysis.basis_ordinance)}）</span>
+                            <span class="text-xs font-semibold px-2 py-0.5 rounded bg-red-600 text-white">SDGs目標16: 10/10</span>
+                        </div>
+                        <p class="text-sm text-gray-800">${escapeHtml(analysis.summary)}</p>
+                        <div class="text-xs text-gray-700">
+                            <strong>対象文書案:</strong>
+                            <ul class="list-disc list-inside mt-1 space-y-0.5">
+                                ${analysis.requested_documents.map(d => `<li>${escapeHtml(d)}</li>`).join('')}
+                            </ul>
+                        </div>
+                    </div>
+                `;
+                if (typeof sdgsAngerPanelHtml === 'function') {
+                    angerEl.insertAdjacentHTML('beforeend', sdgsAngerPanelHtml(sdgsAnger));
+                }
+                angerEl.classList.remove('hidden');
+            }
+
+            if (typeof suggestDisclosureAction === 'function') {
+                suggestDisclosureAction('review_request');
+            }
+        }
+
+        if (new URLSearchParams(window.location.search).get('demo') === 'ichinomiya') {
+            window.addEventListener('DOMContentLoaded', () => {
+                setTimeout(loadIchinomiyaDemoPreset, 600);
+            });
         }
     </script>
 </body>
