@@ -2,6 +2,14 @@
   "framework": null,
   "rewrites": [
     {
+      "source": "/api/tts/document",
+      "destination": "https://civic-lens-259303826380.asia-northeast1.run.app/api/tts/document"
+    },
+    {
+      "source": "/api/news-agent/voice-panel",
+      "destination": "https://civic-lens-259303826380.asia-northeast1.run.app/api/news-agent/voice-panel"
+    },
+    {
       "source": "/(.*)",
       "destination": "/api/index"
     }

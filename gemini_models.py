@@ -50,6 +50,14 @@ DEFAULT_CHAINS: dict[str, str] = {
     "free": "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest",
 }
 
+
+def tts_model_chain(vertexai: bool = False) -> list[str]:
+    """TTS専用モデル。既存の単一モデル設定も優先して引き継ぐ。"""
+    default = ("gemini-3.1-flash-tts-preview,gemini-2.5-flash-tts" if vertexai else
+               "gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts")
+    raw = os.getenv("GEMINI_MODELS_TTS") or os.getenv("GEMINI_TTS_MODEL") or default
+    return list(dict.fromkeys(m.strip() for m in raw.split(",") if m.strip())) or default.split(",")
+
 # 無料枠が存在しない（有料ティア専用）のモデル。低コストモードやソフト上限超過時はスキップする
 PAID_ONLY_MODELS: frozenset[str] = frozenset({
     "gemini-4-argon",

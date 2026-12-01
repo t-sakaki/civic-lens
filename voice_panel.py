@@ -14,14 +14,17 @@ import os
 import re
 import wave
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from typing import Any
 
+from google import genai
 from google.genai import types  # type: ignore
 
 import cost_guard
+import gemini_models
 from timeout_utils import call_with_timeout
 
-TTS_MODEL_DEFAULT = "gemini-2.5-flash-preview-tts"
+TTS_MODEL_DEFAULT = gemini_models.tts_model_chain()[0]
 SAMPLE_RATE = 24000  # Gemini TTS は 24kHz / 16bit / モノラルの生PCMを返す
 MAX_AGENT_LINES = 3
 MAX_LINE_CHARS = 140
@@ -125,27 +128,76 @@ def build_script(record: dict[str, Any]) -> list[dict[str, str]]:
     return script
 
 
+@lru_cache(maxsize=1)
+def _vertex_tts_client(project: str, location: str):
+    return genai.Client(vertexai=True, project=project, location=location)
+
+
+def tts_client(agent: Any):
+    location = os.getenv("GEMINI_TTS_VERTEX_LOCATION", "").strip()
+    if location:
+        return _vertex_tts_client(agent.project_id, location)
+    return agent.genai_client
+
+
 def _tts_model() -> str:
-    return os.getenv("GEMINI_TTS_MODEL") or TTS_MODEL_DEFAULT
+    return gemini_models.tts_model_chain(bool(os.getenv("GEMINI_TTS_VERTEX_LOCATION", "").strip()))[0]
+
+
+def _billing_cap_exceeded(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return gemini_models._status_code(exc) == 429 and any(
+        marker in text for marker in ("monthly spending cap", "billing account spend cap", "tier spend cap")
+    )
+
+
+def synthesis_error_detail(exc: Exception) -> str:
+    """APIの認証情報や内部応答を公開せず、復旧に必要な原因を示す。"""
+    code = gemini_models._status_code(exc)
+    if _billing_cap_exceeded(exc):
+        return "Gemini APIの請求先全体の月額利用上限に達しています。クレジット追加やモデル変更では解除されません。AI Studioの請求ページで上限と再開条件を確認してください。"
+    if code in (402, 429):
+        return "TTS APIの利用枠または課金設定を確認してください。Google AI Proの加入だけではAPIの利用枠は変更されません。"
+    if code in (401, 403):
+        return "TTS APIの認証・権限・Cloud請求先の設定を確認してください。"
+    if code == 404:
+        return "TTSモデルまたは提供リージョンが利用できません。サーバーのTTS設定を確認してください。"
+    if isinstance(exc, TimeoutError):
+        return "音声合成が時間内に完了しませんでした。少し待ってから再試行してください。"
+    return "音声合成に失敗しました。"
 
 
 def _synthesize_line(client: Any, voice: str, text: str) -> bytes:
-    cost_guard.consume("tts")
-    response = call_with_timeout(
-        client.models.generate_content,
-        timeout_s=30.0,
-        model=_tts_model(),
-        contents=text,
-        config=types.GenerateContentConfig(
-            response_modalities=["AUDIO"],
-            speech_config=types.SpeechConfig(
-                voice_config=types.VoiceConfig(
-                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
-                )
-            ),
+    config = types.GenerateContentConfig(
+        response_modalities=["AUDIO"],
+        speech_config=types.SpeechConfig(
+            voice_config=types.VoiceConfig(
+                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
+            )
         ),
     )
-    return response.candidates[0].content.parts[0].inline_data.data
+    last_error = None
+    for model in gemini_models.tts_model_chain(getattr(client, "vertexai", False) is True):
+        cost_guard.consume("tts")
+        try:
+            response = call_with_timeout(
+                client.models.generate_content, timeout_s=30.0,
+                model=model, contents=text, config=config,
+            )
+            for candidate in response.candidates or []:
+                for part in (candidate.content.parts if candidate.content else []) or []:
+                    data = part.inline_data
+                    if data and data.data and (data.mime_type or "").startswith("audio/"):
+                        return data.data
+            raise RuntimeError("TTS response contained no audio")
+        except cost_guard.BudgetExceeded:
+            raise
+        except Exception as exc:
+            last_error = exc
+            # 不明な障害やタイムアウトは重ねて呼ばず、モデル固有の障害だけ切り替える。
+            if _billing_cap_exceeded(exc) or gemini_models._status_code(exc) not in (403, 404, 429):
+                raise
+    raise last_error
 
 
 def _to_wav(pcm_chunks: list[bytes], gap_ms: int = GAP_MS) -> bytes:

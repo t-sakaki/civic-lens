@@ -20,6 +20,7 @@ google-api-core<2.36.0
 requests>=2.32.0
 pydantic>=2.10.0
 python-dotenv>=1.0.0
+tzdata>=2024.1; sys_platform == "win32"
 httpx>=0.28.0
 
 # Web3 (SIWE署名検証 & EAS実チェーン刻印)
