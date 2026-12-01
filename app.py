@@ -1090,7 +1090,7 @@ async def news_voice_panel(news_id: str = Form(...), format: str = Form("opus"))
     record = get_record(news_id)
     if not record or not record.get("voices"):
         raise HTTPException(status_code=404, detail="先にこのニュースの分析を行ってください")
-    client = get_agent().genai_client
+    client = voice_panel.tts_client(get_agent())
     if client is None:
         raise HTTPException(status_code=503, detail="音声合成は現在利用できません（Gemini未設定）")
     try:
@@ -1099,7 +1099,7 @@ async def news_voice_panel(news_id: str = Form(...), format: str = Form("opus"))
         raise HTTPException(status_code=503, detail="本日の音声合成の上限に達しました。テキストでご覧ください")
     except Exception as e:
         print(f"[news-agent/voice-panel] 音声合成に失敗: {e}")
-        raise HTTPException(status_code=503, detail="音声合成に失敗しました。テキストでご覧ください")
+        raise HTTPException(status_code=503, detail=voice_panel.synthesis_error_detail(e) + "テキストでご覧ください")
     # 記録は開示請求の有無にかかわらず常に残す（既定は非公開。公開は運営者の承認が必要）。記録はOpusに圧縮して保存される
     fmt = "wav" if format == "wav" else "opus"
     # 話者ハイライト用の発話区間は、本文（音声）を変えずヘッダで渡す（ASCIIエスケープ）
@@ -1131,7 +1131,7 @@ async def tts_document(text: str = Form(...), kind: str = Form(...)):
         raise HTTPException(status_code=413, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    client = get_agent().genai_client
+    client = voice_panel.tts_client(get_agent())
     if client is None:
         raise HTTPException(status_code=503, detail="自然な声は現在利用できません（Gemini未設定）。ブラウザの音声で読み上げます")
     try:
@@ -1140,7 +1140,7 @@ async def tts_document(text: str = Form(...), kind: str = Form(...)):
         raise HTTPException(status_code=503, detail="本日の自然な声の上限に達しました。ブラウザの音声で読み上げます")
     except Exception as e:
         print(f"[tts/document] 音声合成に失敗: {e}")
-        raise HTTPException(status_code=503, detail="自然な声の合成に失敗しました。ブラウザの音声で読み上げます")
+        raise HTTPException(status_code=503, detail=voice_panel.synthesis_error_detail(e) + "ブラウザの音声で読み上げます")
     # X-Doc-Timing: 免責を除く本文の各かたまりの再生区間（秒）。画面側が読み上げ中の箇所をハイライトする
     return Response(content=wav, media_type="audio/wav", headers={
         "Cache-Control": "private, max-age=3600", "X-Doc-Timing": document_reader.timing_header(timing),
