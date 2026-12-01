@@ -2032,7 +2032,7 @@
         .briefing-step img { flex: none; margin-top: 0.1rem; }
         .briefing-auto { display: block; font-size: 0.72rem; color: var(--chat-muted); margin: 0.2rem 0 0.6rem; cursor: pointer; }
         .sdg-stage-btn.is-writing { opacity: 1; animation: sdgStageUp 0.9s ease-in-out infinite; outline: 2px solid #f59e0b; outline-offset: 1px; }
-        .sdg-mini-board { display: grid; grid-template-columns: repeat(17, 1fr); gap: 3px; margin: 0.3rem 0 0.6rem; max-width: 34rem; }
+        .sdg-mini-board { display: grid; grid-template-columns: repeat(18, 1fr); gap: 3px; margin: 0.3rem 0 0.6rem; max-width: 34rem; }
         @media (max-width: 520px) { .sdg-mini-board { grid-template-columns: repeat(9, 1fr); } }
         .sdg-mini { cursor: default; }
         .sdg-mini.is-up::after { display: none; }
@@ -4553,6 +4553,7 @@
             for (let n = 1; n <= 17; n++) {
                 h += `<span class="sdg-stage-btn sdg-mini" data-sdg="${n}"><img src="${sdgIconSrc(n)}" alt="SDGs 目標${n}" loading="lazy"></span>`;
             }
+            h += '<span class="sdg-stage-wheel"><img src="/static/sdgs/wheel.png" alt="SDGs カラー・ホイール" loading="lazy"></span>';
             return h + '</div>';
         }
 
